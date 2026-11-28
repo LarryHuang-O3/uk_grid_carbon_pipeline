@@ -22,13 +22,6 @@ flowchart LR
     F --> G[Streamlit dashboard]
 ```
 
-## Progress
-
-- [x] Week 1 - Ingestion to bronze (raw JSON with metadata, retries, tests)
-- [ ] Week 2 - Cloud database + dbt silver/gold models + data tests
-- [ ] Week 3 - Scheduling with GitHub Actions, incremental loads, dashboard
-- [ ] Documentation and demo
-
 ## Project structure
 
 ```
