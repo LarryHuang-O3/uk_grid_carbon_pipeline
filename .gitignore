@@ -1,0 +1,17 @@
+# Virtual environmant - large, specific to your computer, rebuild form requirements.txt
+.venv/
+
+# Python cache files - generated automatically, useless to others
+__pycache__/
+
+# Secrets (passwords, API keys) - must NEVER go on GitHub
+.env
+
+# Data - raw data doesn't belong in Git (too big, changes constantly)
+data/*
+!data/.gitkeep
+
+# OS and editor junk
+.DS_Store
+Thumbs.db
+.vscode/
