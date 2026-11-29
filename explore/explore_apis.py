@@ -65,7 +65,6 @@ print(history_df.tail())
 print("Number of rows:", len(history_df))
 
 # %%
-
 weather_params = {
     "latitude": 50.80,
     "longitude": -1.09,
@@ -81,6 +80,3 @@ weather_df = pd.DataFrame(weather["hourly"])
 weather_df["time"] = pd.to_datetime(weather_df["time"])
 print(weather_df.head())
 print(weather_df.dtypes)
-# %%
-print(weather["hourly_units"])
-# %%
