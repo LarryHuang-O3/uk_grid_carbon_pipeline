@@ -1,68 +1,59 @@
 # API Exploration Notes
 
-Findings from profiling the Carbon Intensity API and the Open-Meteo API
-before designing the pipeline.
+Before writing the pipeline, I explored both APIs to understand what the
+raw data looks like. These are my findings.
 
-## Data sources at a glance
+## Quick comparison
 
-| | Carbon Intensity API | Open-Meteo API |
+| | Carbon Intensity API | Open-Meteo (weather) |
 |---|---|---|
-| Granularity | 30 minutes | 1 hour |
-| Timezone | UTC | UTC (requested explicitly) |
-| Shape | Nested JSON (lists inside dicts) | Dict of equal-length lists |
-| Values | Forecast and actual (national), forecast only (regional) | Past measurements plus future forecasts |
+| How often | Every 30 minutes | Every hour |
+| Timezone | UTC | UTC (I set this myself) |
+| JSON shape | Nested (lists inside dicts) | Simple (dict of lists) |
+| Values | National: forecast + actual. Regional: forecast only | Past data + future forecast |
 
-## 1. How can half-hourly carbon data be joined with hourly weather data?
+## 1. How do I join half-hourly and hourly data?
 
-There are two options:
+I can either:
+- average the two half-hours in each hour so both datasets are hourly, or
+- keep the carbon data half-hourly and give both half-hours the same weather
+  (10:00 and 10:30 both use the 10:00 weather).
 
-- **Aggregate carbon to hourly:** average the two half-hours in each hour,
-  then join on the hour. This is simple, but loses detail.
-- **Keep carbon half-hourly:** assign each half-hour the weather of the hour
-  it falls in (e.g. 10:00 and 10:30 both use the 10:00 weather). This keeps
-  the full carbon detail.
+The first is simpler, but the second keeps more detail. I'll decide when I
+build the gold layer, depending on what each table needs to answer.
 
-The choice depends on the question each gold table answers.
+## 2. Does regional data have actual values?
 
-## 2. Does regional data have actual values, or only forecasts?
+No, regional data only has forecasts. National data has both.
 
-Regional data contains **forecast values only**. National data contains both
-forecast and actual.
+This means my dashboard has to say "forecast" for regional numbers. I can't
+say a region *actually* produced a certain amount, because the API only
+gives predictions.
 
-This means the dashboard must label regional figures as *forecast* carbon
-intensity. It cannot claim that a region actually emitted a given amount.
-Presenting predictions as measured facts would be misleading.
+Idea for later: national data has both values, so I could show how accurate
+the forecasts are (forecast minus actual).
 
-Because national data has both values, it can be used to measure **forecast
-accuracy** (forecast minus actual), which is a possible extra dashboard feature.
+## 3. Why use UTC?
 
-## 3. Are the timestamps in UTC, and why does it matter?
+The UK changes its clocks twice a year. In October, 01:00-02:00 happens
+twice, which would look like duplicate rows. In March, one hour is skipped.
+UTC never changes, so every timestamp is unique. I'll store everything in
+UTC and only convert to UK time in the dashboard.
 
-Yes, all timestamps are in UTC. This matters because UK local time changes
-twice a year:
+## 4. Where should I remove duplicates?
 
-- In **October**, the clocks go back, so 01:00–02:00 local time occurs twice,
-  which would create rows that look like duplicates.
-- In **March**, the clocks go forward, so one hour is skipped.
+My pipeline will fetch the same half-hours more than once, so there will be
+duplicates.
 
-In UTC, every timestamp is unique and every day has exactly 48 half-hours.
-**Rule:** store all data in UTC and convert to UK time only in the dashboard.
-
-## 4. Where should duplicates be removed?
-
-If the pipeline runs every hour and fetches the last 24 hours, the same
-half-hour is fetched many times.
-
-- **Bronze:** keep every copy unchanged, so all data can be traced back to
-  its original source.
-- **Silver:** remove duplicates as part of data cleaning. When duplicates
-  exist, keep the **most recently fetched** record, because forecasts are
-  updated over time. This requires storing the ingestion time with each record.
-- **Gold:** contains only clean, final tables and views for analysis.
+- Bronze: keep everything as it is, so I can always trace data back to the source.
+- Silver: remove the duplicates here. I'll keep the most recently fetched
+  copy, because forecasts get updated. To do this, I need to save the time
+  each record was fetched.
+- Gold: only clean, final tables for analysis.
 
 ## 5. Regions
 
-| regionid | shortname |
+| ID | Region |
 |---|---|
 | 1 | North Scotland |
 | 2 | South Scotland |
@@ -79,23 +70,25 @@ half-hour is fetched many times.
 | 13 | London |
 | 14 | South East England |
 
-**Important:** IDs 15 and above (e.g. 15 = England) are **aggregates** of
-several regions, not regions themselves. They must be excluded from
-region-level analysis, otherwise the same areas would be counted twice.
+IDs 15-18 (England, Scotland, Wales, GB) are totals of other regions, not
+real regions. I need to keep them separate in my analysis, otherwise I'd
+count the same areas twice.
 
-Example snapshot (28 Nov 2026, ~10:00 UTC): North Scotland had a forecast
-intensity of 0 gCO2/kWh, while South West England had 371.
+Interesting: on 28 Nov at around 10:00, North Scotland was at 0 gCO2/kWh
+while South West England was at 371.
 
-## Other findings
+## Other things I noticed
 
-- **Weather units:** the API reports units separately in `hourly_units`.
-  Wind speed defaults to km/h, so the pipeline should request units
-  explicitly (m/s) to avoid ambiguity.
-- **Weather forecasts:** Open-Meteo returns recent measurements *plus* future
-  forecast values. Forecast values change between fetches, so the silver
-  layer should keep the most recently fetched value for each hour.
-- **Defensive parsing:** some Carbon Intensity endpoints return `data` as a
-  list and others as a dict (e.g. `/generation` returns a dict), so the code
-  must check the type before reading it.
-- **One-day window:** requesting one day returned [X] rows instead of 48.
-  [Explain why after checking the first and last timestamps.]
+- Wind speed is in km/h by default. I'll ask for m/s in the pipeline so
+  the units are always clear.
+- The weather API also gives future forecasts, and these change every time
+  I fetch them. In silver I'll keep the latest value for each hour.
+- Some Carbon Intensity endpoints return `data` as a list and others as a
+  dict (e.g. `/generation`), so my code needs to check which one it is.
+- When I tested an invalid URL, the API didn't return an error status.
+  Instead it returned a normal response with an error message inside:
+  `{"error": {"code": "400 Bad Request", ...}}`. So I can't just trust
+  the status code. My pipeline needs to check that the response actually
+  contains data.
+- When I asked for one day of data, I got [X] rows instead of 48.
+  [Add the reason after checking the first and last timestamps.]
