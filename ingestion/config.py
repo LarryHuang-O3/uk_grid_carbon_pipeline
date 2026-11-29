@@ -1,7 +1,3 @@
-"""
-Central configuration for the ingestion (bronze) layer.
-All URLs, paths and settings live here, so the rest of the code has no hard-coded values.
-"""
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,7 +38,6 @@ class Region:
     lon: float
 
 
-# The 14 real regions (IDs 15+ are aggregates such as England - excluded).
 REGIONS = [
     Region(1, "North Scotland", "Inverness", 57.48, -4.22),
     Region(2, "South Scotland", "Glasgow", 55.86, -4.25),
