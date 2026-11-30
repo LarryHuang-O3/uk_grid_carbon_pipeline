@@ -12,7 +12,10 @@ from .client import get_json
 from .config import (BRONZE_DIR, 
                      CARBON_BASE_URL, 
                      CARBON_DATASETS, 
-                     CARBON_MAX_DAYS_PER_REQUEST,)
+                     CARBON_MAX_DAYS_PER_REQUEST,
+                     REGIONS,
+                     WEATHER_HOURLY_VARIABLES,
+                     WEATHER_URL,)
 
 log = logging.getLogger(__name__)
 
@@ -87,5 +90,62 @@ def ingest_carbon(session: requests.Session,
 
     return result
 
+def validate_weather_payload(payload: Any) -> None:
+    """Raise ValueError if the response is not real weather data."""
+    if not isinstance(payload, dict):
+        raise ValueError("expected a JSON object")
+    if payload.get("error"):
+        raise ValueError(f"API returned an error: {payload.get('reason')}")
+    if "hourly" not in payload:
+        raise ValueError("response has no 'hourly' key")
+    
+def ingest_weather(session: requests.Session,
+                   start: datetime,
+                   end: datetime,
+                   run_id: str,
+                   base_dir: Path = BRONZE_DIR,
+                   ) -> IngestResult:
+    result = IngestResult()
+    
+    start_date = start.date().isoformat()
+    end_date = (end - timedelta(seconds=1)).date().isoformat()
 
+    for region in REGIONS:
+        params = {
+            "latitude": region.lat,
+            "longitude": region.lon,
+            "hourly": ",".join(WEATHER_HOURLY_VARIABLES),
+            "start_date": start_date,
+            "end_date": end_date,
+            "timezone": "UTC",
+            "wind_speed_unit": "ms",
+        }
+        try:
+            payload, final_url = get_json(session, WEATHER_URL, params=params)
+            validate_weather_payload(payload)
+        except (requests.RequestException, ValueError) as exc:
+            msg = f"weather/region_{region.region_id} ({region.city}): {exc}"
+            log.error(msg)
+            result.errors.append(msg)
+            continue
 
+        path = write_bronze(
+            source="weather",
+            dataset="hourly_weather",
+            payload=payload,
+            request_url=final_url,
+            run_id=run_id,
+            name_hint=f"region_{region.region_id:02d}",
+            extra_meta={
+                "region_id": region.region_id,
+                "region_shortname": region.shortname,
+                "city": region.city,
+                "start_date": start_date,
+                "end_date": end_date,
+            },
+            base_dir=base_dir,
+        )
+        log.info("weather/region_%02d %s -> %s", region.region_id, region.city, path.name)
+        result.files.append(path)
+
+    return result
